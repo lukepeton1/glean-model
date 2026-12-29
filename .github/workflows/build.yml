@@ -104,10 +104,15 @@ jobs:
             echo "- build: ${{ steps.build.outcome }}"
             echo "- release: ${{ steps.release.outcome }}"
             echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            if [ -f ../logs/test.txt ]; then
+              echo; echo "## failing tests"; echo '```'
+              grep -E -- '^(--- FAIL|FAIL|panic:)|_test\.go:[0-9]+|Error Trace:|Error:|expected|actual|Messages:|cannot|undefined' ../logs/test.txt | grep -v -E '^\s*$' | head -n 300
+              echo '```'
+            fi
             for f in apply vet test build; do
               if [ -f "../logs/$f.txt" ]; then
                 echo; echo "## $f (last 150 lines)"; echo '```'
-                grep -v -E '^(ok|\?)\s' "../logs/$f.txt" | tail -n 150
+                grep -v -E '^(ok|\?)\s|^go: downloading' "../logs/$f.txt" | tail -n 60
                 echo '```'
               fi
             done
