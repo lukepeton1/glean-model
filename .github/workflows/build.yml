@@ -1,0 +1,117 @@
+name: Build glean.exe
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "gleanwork/glean-cli commit, tag, or branch to build on"
+        required: false
+        default: "756a69bef21e49d7037fc92ab5a27d965c0f4dc2"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REF: ${{ github.event.inputs.upstream_ref || '756a69bef21e49d7037fc92ab5a27d965c0f4dc2' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fork
+
+      - uses: actions/checkout@v4
+        with:
+          repository: gleanwork/glean-cli
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+
+      - name: Apply fork
+        id: apply
+        run: |
+          mkdir -p logs
+          python3 fork/scripts/apply_fork.py upstream fork/overlay 2>&1 | tee logs/apply.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Format and vet
+        id: vet
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          { gofmt -w cmd internal && go vet ./cmd/... ./internal/tui/... ./internal/auth/... ./internal/platformchat/... ./internal/modelpref/...; } 2>&1 | tee ../logs/vet.txt
+
+      - name: Test
+        id: test
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          go test ./... 2>&1 | tee ../logs/test.txt
+
+      - name: Build Windows executables
+        id: build
+        working-directory: upstream
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -o pipefail
+          BUILD="${GITHUB_RUN_NUMBER}-$(git rev-parse --short HEAD)"
+          LDFLAGS="-s -w -X github.com/gleanwork/glean-cli/cmd.forkBuild=${BUILD} -X github.com/gleanwork/glean-cli/cmd.forkRepo=${GITHUB_REPOSITORY}"
+          mkdir -p ../dist
+          {
+            GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/glean.exe . &&
+            GOOS=windows GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o ../dist/glean-arm64.exe . ;
+          } 2>&1 | tee ../logs/build.txt
+          (cd ../dist && sha256sum glean.exe glean-arm64.exe > SHA256SUMS.txt && ls -l)
+
+      - name: Publish release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" dist/glean.exe dist/glean-arm64.exe dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --latest \
+            --title "glean with model selection (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Built from gleanwork/glean-cli ${UPSTREAM_REF} plus this repo's overlay at ${GITHUB_SHA}. Download glean.exe (glean-arm64.exe for ARM PCs), replace your current glean.exe, then run: glean auth login"
+
+      - name: Report status to the build-status branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p status && cd status
+          git init -q && git checkout -q -b build-status
+          {
+            echo "# Build ${GITHUB_RUN_NUMBER}"
+            echo
+            echo "- commit: ${GITHUB_SHA}"
+            echo "- upstream: ${UPSTREAM_REF}"
+            echo "- apply: ${{ steps.apply.outcome }}"
+            echo "- format and vet: ${{ steps.vet.outcome }}"
+            echo "- test: ${{ steps.test.outcome }}"
+            echo "- build: ${{ steps.build.outcome }}"
+            echo "- release: ${{ steps.release.outcome }}"
+            echo "- run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            for f in apply vet test build; do
+              if [ -f "../logs/$f.txt" ]; then
+                echo; echo "## $f (last 150 lines)"; echo '```'
+                grep -v -E '^(ok|\?)\s' "../logs/$f.txt" | tail -n 150
+                echo '```'
+              fi
+            done
+          } > STATUS.md
+          git add STATUS.md
+          git -c user.name=github-actions -c user.email=actions@github.com commit -q -m "Build ${GITHUB_RUN_NUMBER} status"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" build-status
