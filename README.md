@@ -30,4 +30,4 @@ The choice is stored in `%USERPROFILE%\.glean\model.json`. The `GLEAN_MODEL` and
 
 ## How it's built
 
-`.github/workflows/build.yml` checks out `gleanwork/glean-cli` at a pinned commit, copies in `overlay/`, makes the small anchored edits in `scripts/apply_fork.py`, runs the upstream test suite plus this fork's tests, builds the Windows executables, and publishes a release. Each run writes its results to `STATUS.md` on the `build-status` branch.
+`.github/workflows/build.yml` checks out `gleanwork/glean-cli` at a pinned commit, copies in `overlay/`, makes the small anchored edits in `scripts/apply_fork.py`, runs the upstream test suite plus this fork's tests, builds the Windows executables, and publishes a release. Each run writes its results to `STATUS.md` on the [`build-status`](../../tree/build-status) branch.
