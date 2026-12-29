@@ -93,6 +93,9 @@ func runMS(t *testing.T, newCmd func() *cobra.Command, stdin string, args ...str
 	if stdin != "" {
 		cmd.SetIn(strings.NewReader(stdin))
 	}
+	if args == nil {
+		args = []string{} // nil would make cobra read the test binary's os.Args
+	}
 	cmd.SetArgs(args)
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
